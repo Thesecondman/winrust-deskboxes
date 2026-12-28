@@ -1,0 +1,10 @@
+# WinRust Store manifest for DeskBoxes (Mods).
+# Replace sha256 with the actual SHA-256 of the release archive before publishing or submitting.
+name = "DeskBoxes"
+description = "Native Rust desktop icon groups and virtual desktop workspaces for WinRust, with window overview and a top-bar indicator."
+category = "Mods"
+version = "1.0.0"
+download = "https://github.com/Thesecondman/winrust-deskboxes/releases/download/v1.0.0/DeskBoxes-v1.0.0-windows-x64.zip"
+sha256 = "65b7e9c11ed8fb25a4914dfaa6a3e40be85c197c378ae827195eb7403c78e7cc"
+icon = "assets/icon.png"
+permissions = ["Read and update DeskBoxes per-user configuration under %APPDATA%\\DeskBoxes", "Install or remove DeskBoxes files under %LOCALAPPDATA%\\WinRust and %APPDATA%\\WinRust", "Manage windows and Windows virtual desktops", "Show or hide the WinRust desktop icon list; never terminate Explorer", "Register tray icon, global hotkeys, and the optional WinRust top-bar widget setting"]

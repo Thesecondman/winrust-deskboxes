@@ -1,0 +1,8 @@
+/target/
+/dist/*
+!/dist/smoke-local.ps1
+/stage/
+*.log
+*.exe
+*.zip
+config.json

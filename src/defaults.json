@@ -1,0 +1,269 @@
+[
+  {
+    "Id": "ai_dev",
+    "Title": "AI 与开发",
+    "AccentColor": "#60A5FA",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [],
+      "Keywords": [
+        "antigravity",
+        "code",
+        "vscode",
+        "visual studio",
+        "opencode",
+        "gemini",
+        "agents",
+        "dsh",
+        "cc switch",
+        "rstudio",
+        "r 4.",
+        "rtools",
+        "texstudio",
+        "python",
+        "git",
+        "terminal",
+        "bash",
+        "docker",
+        "jetbrains",
+        "cursor",
+        "codex",
+        "claude"
+      ]
+    }
+  },
+  {
+    "Id": "office_research",
+    "Title": "科研与办公",
+    "AccentColor": "#34D399",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".txt",
+        ".md",
+        ".csv"
+      ],
+      "Keywords": [
+        "word",
+        "excel",
+        "powerpoint",
+        "onenote",
+        "outlook",
+        "publisher",
+        "visio",
+        "onlyoffice",
+        "libreoffice",
+        "zotero",
+        "endnote",
+        "spss",
+        "fiji",
+        "slicer",
+        "radiant",
+        "ndp.view",
+        "bl-420",
+        "organon",
+        "anatomy",
+        "obsidian",
+        "pdf",
+        "欧路词典",
+        "腾讯文档",
+        "腾讯会议",
+        "考试",
+        "wps",
+        "notion",
+        "课程表"
+      ]
+    }
+  },
+  {
+    "Id": "games",
+    "Title": "游戏与修改器",
+    "AccentColor": "#F472B6",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [
+        ".url"
+      ],
+      "Keywords": [
+        "steam",
+        "epic",
+        "wegame",
+        "battle.net",
+        "ubisoft",
+        "rockstar",
+        "pcl",
+        "trainer",
+        "修改器",
+        "cheat engine",
+        "wukong",
+        "hades",
+        "hogwarts",
+        "hollow knight",
+        "witcher",
+        "巫师",
+        "ninja gaiden",
+        "忍者龙剑传",
+        "god of war",
+        "战神",
+        "death stranding",
+        "死亡搁浅",
+        "atomic heart",
+        "ori ",
+        "no mans sky",
+        "守望先锋",
+        "红色警戒",
+        "红警",
+        "雷神加速器",
+        "kook",
+        "北通",
+        "simhub",
+        "bongocat",
+        "mumu",
+        "模拟器",
+        "steamcommunity"
+      ]
+    }
+  },
+  {
+    "Id": "social_media",
+    "Title": "社交与影音",
+    "AccentColor": "#FBBF24",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".mp4",
+        ".mkv",
+        ".mp3",
+        ".flac",
+        ".wav"
+      ],
+      "Keywords": [
+        "微信",
+        "qq",
+        "telegram",
+        "discord",
+        "哔哩哔哩",
+        "bilibili",
+        "网易云",
+        "potplayer",
+        "foobar",
+        "obs",
+        "musictag",
+        "photoshop",
+        "inkscape",
+        "chrome",
+        "edge",
+        "duckduckgo",
+        "firefox",
+        "browser",
+        "cefflash"
+      ]
+    }
+  },
+  {
+    "Id": "cloud_dl",
+    "Title": "网盘与下载",
+    "AccentColor": "#A78BFA",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [
+        ".zip",
+        ".7z",
+        ".rar",
+        ".tar",
+        ".gz",
+        ".iso",
+        ".torrent"
+      ],
+      "Keywords": [
+        "网盘",
+        "云盘",
+        "坚果云",
+        "onedrive",
+        "google drive",
+        "rclone",
+        "迅雷",
+        "bitcomet",
+        "idm",
+        "motrix",
+        "qbittorrent"
+      ]
+    }
+  },
+  {
+    "Id": "tools",
+    "Title": "系统与网络工具",
+    "AccentColor": "#38BDF8",
+    "IsDefaultFallback": false,
+    "Rule": {
+      "MatchFolders": false,
+      "Extensions": [
+        ".exe",
+        ".msi",
+        ".bat",
+        ".ps1"
+      ],
+      "Keywords": [
+        "clash",
+        "v2ray",
+        "xx-net",
+        "atrust",
+        "everything",
+        "bandizip",
+        "geek",
+        "spacesniffer",
+        "pixpin",
+        "logi",
+        "logitech",
+        "patriot",
+        "rk keyboard",
+        "uu远程",
+        "unigetui",
+        "搞机",
+        "miflash",
+        "balena",
+        "samsung",
+        "servy",
+        "remoteapp",
+        "omnissa",
+        "onecommander",
+        "sigma file",
+        "songguo",
+        "输入法",
+        "a2dp",
+        "mydock",
+        "coodesker",
+        "mintcat",
+        "winrust"
+      ]
+    }
+  },
+  {
+    "Id": "folders_files",
+    "Title": "文件夹与未分类",
+    "AccentColor": "#94A3B8",
+    "IsDefaultFallback": true,
+    "Rule": {
+      "MatchFolders": true,
+      "Extensions": [],
+      "Keywords": []
+    }
+  }
+]
