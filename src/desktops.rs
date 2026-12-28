@@ -62,7 +62,7 @@ pub fn pid(h: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(h, &mut n) };
     n
 }
-pub fn exe_name(id: u32) -> String {
+pub fn exe_path(id: u32) -> String {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
         if p.is_null() {
@@ -76,11 +76,10 @@ pub fn exe_name(id: u32) -> String {
             return String::new();
         }
         String::from_utf16_lossy(&buf[..len as usize])
-            .rsplit('\\')
-            .next()
-            .unwrap_or_default()
-            .into()
     }
+}
+pub fn exe_name(id: u32) -> String {
+    exe_path(id).rsplit('\\').next().unwrap_or_default().into()
 }
 unsafe extern "system" fn collect(h: HWND, data: LPARAM) -> i32 {
     unsafe {
@@ -234,18 +233,23 @@ impl Desktops {
                     self.hidden.push(r);
                 }
             }
-            self.hidden.retain(|r| {
-                if self
+            let mut keep = Vec::new();
+            let mut restore = Vec::new();
+            for r in self.hidden.drain(..) {
+                let stay = self
                     .tasks
                     .iter()
-                    .any(|t| t.h == r.hwnd() && t.desk != target && !t.pinned)
-                {
-                    true
+                    .any(|t| t.h == r.hwnd() && t.desk != target && !t.pinned);
+                if stay {
+                    keep.push(r);
                 } else {
-                    r.restore();
-                    false
+                    restore.push(r);
                 }
-            });
+            }
+            for r in restore.into_iter().rev() {
+                r.restore();
+            }
+            self.hidden = keep;
             if target != self.current {
                 self.last = self.current;
                 self.current = target;
@@ -294,17 +298,25 @@ impl App {
                 self.redraw_view();
                 return;
             }
-            if let Some(h) = focus.or_else(|| {
-                self.desks
+            let chosen = focus.or_else(|| {
+                let dedicated = self
+                    .desks
                     .tasks
                     .iter()
                     .find(|t| t.desk == to && t.valid() && IsIconic(t.h) == 0)
+                    .or_else(|| self.desks.tasks.iter().find(|t| t.desk == to && t.valid()));
+                dedicated
+                    .or_else(|| {
+                        self.desks
+                            .tasks
+                            .iter()
+                            .find(|t| t.pinned && t.valid() && IsIconic(t.h) == 0)
+                    })
+                    .or_else(|| self.desks.tasks.iter().find(|t| t.pinned && t.valid()))
                     .map(|t| t.h)
-            }) {
-                if IsIconic(h) != 0 {
-                    ShowWindowAsync(h, SW_RESTORE);
-                }
-                SetForegroundWindow(h);
+            });
+            if let Some(h) = chosen {
+                focus_window(h);
             }
             if self.cfg.show_desktop_switch_hud {
                 let [x, y, w, h] = monitor(GetForegroundWindow());

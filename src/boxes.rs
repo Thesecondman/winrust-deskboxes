@@ -6,6 +6,156 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
 };
 
+pub struct IconBitmap {
+    pub size: i32,
+    pub pixels: Vec<u32>,
+}
+struct Scratch {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u32,
+}
+impl Scratch {
+    unsafe fn new(size: i32, fill: u32) -> Option<Self> {
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = size;
+            bi.bmiHeader.biHeight = -size;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bmp.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            let old = SelectObject(dc, bmp);
+            std::slice::from_raw_parts_mut(bits as *mut u32, size as usize * size as usize)
+                .fill(fill);
+            Some(Self {
+                dc,
+                bmp,
+                old,
+                bits: bits as *mut u32,
+            })
+        }
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+        }
+    }
+}
+impl IconBitmap {
+    pub fn capture(hicon: HICON, size: i32) -> Option<Self> {
+        unsafe {
+            let size = size.clamp(16, 128);
+            let black = Scratch::new(size, 0)?;
+            let white = Scratch::new(size, 0x00FF_FFFF)?;
+            DrawIconEx(black.dc, 0, 0, hicon, size, size, 0, null_mut(), DI_NORMAL);
+            DrawIconEx(white.dc, 0, 0, hicon, size, size, 0, null_mut(), DI_NORMAL);
+            GdiFlush();
+            let n = size as usize * size as usize;
+            let b = std::slice::from_raw_parts(black.bits, n);
+            let w = std::slice::from_raw_parts(white.bits, n);
+            let mut pixels = Vec::with_capacity(n);
+            for i in 0..n {
+                let wv = w[i];
+                let bv = b[i];
+                let wr = (wv >> 16) & 255;
+                let wg = (wv >> 8) & 255;
+                let wb = wv & 255;
+                let br = (bv >> 16) & 255;
+                let bg = (bv >> 8) & 255;
+                let bb = bv & 255;
+                let diff =
+                    (wr.saturating_sub(br) + wg.saturating_sub(bg) + wb.saturating_sub(bb)) / 3;
+                let a = 255u32.saturating_sub(diff.min(255));
+                let r = br.min(a);
+                let g = bg.min(a);
+                let bl = bb.min(a);
+                pixels.push((a << 24) | (r << 16) | (g << 8) | bl);
+            }
+            if pixels.iter().all(|p| (p >> 24) == 0) {
+                return None;
+            }
+            Some(Self { size, pixels })
+        }
+    }
+}
+
+unsafe fn extra_large_icon(path: &Path) -> Option<HICON> {
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        let sys = SHGetFileInfoW(
+            wide(path).as_ptr(),
+            0,
+            &mut info,
+            size_of::<SHFILEINFOW>() as _,
+            SHGFI_SYSICONINDEX,
+        );
+        if sys == 0 || info.iIcon < 0 {
+            return None;
+        }
+        let mut list: *mut core::ffi::c_void = null_mut();
+        let iid = windows_sys::core::GUID::from_u128(0x46EB5926_582E_4017_9FDF_E8998DAA0950);
+        if SHGetImageList(SHIL_EXTRALARGE as i32, &iid, &mut list) < 0 || list.is_null() {
+            return None;
+        }
+        let table = *(list as *const *const usize);
+        if table.is_null() {
+            return None;
+        }
+        let release: unsafe extern "system" fn(*mut core::ffi::c_void) -> u32 =
+            std::mem::transmute(*table.add(2));
+        let get_icon: unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            i32,
+            u32,
+            *mut HICON,
+        ) -> i32 = std::mem::transmute(*table.add(10));
+        let mut hicon: HICON = null_mut();
+        let hr = get_icon(list, info.iIcon, 1, &mut hicon);
+        release(list);
+        if hr >= 0 && !hicon.is_null() {
+            Some(hicon)
+        } else {
+            None
+        }
+    }
+}
+unsafe fn load_icon(path: &Path) -> Option<HICON> {
+    unsafe {
+        if let Some(hicon) = extra_large_icon(path) {
+            return Some(hicon);
+        }
+        let mut file = SHFILEINFOW::default();
+        let ok = SHGetFileInfoW(
+            wide(path).as_ptr(),
+            0,
+            &mut file,
+            size_of::<SHFILEINFOW>() as _,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if ok != 0 && !file.hIcon.is_null() {
+            Some(file.hIcon)
+        } else {
+            None
+        }
+    }
+}
+
 pub struct Item {
     pub path: PathBuf,
     pub key: String,
@@ -13,16 +163,7 @@ pub struct Item {
     pub ext: String,
     pub dir: bool,
     pub stamp: u64,
-    icon: usize,
-}
-impl Drop for Item {
-    fn drop(&mut self) {
-        if self.icon != 0 {
-            unsafe {
-                DestroyIcon(self.icon as HICON);
-            }
-        }
-    }
+    icon: Option<IconBitmap>,
 }
 pub fn folder(id: u32) -> Option<PathBuf> {
     unsafe {
@@ -84,7 +225,7 @@ fn scan(public: bool) -> Vec<Item> {
                 ext,
                 dir,
                 stamp: meta.last_write_time(),
-                icon: 0,
+                icon: None,
             });
         }
     }
@@ -107,15 +248,10 @@ impl Scanner {
                 }
                 let mut list = scan(public);
                 for it in &mut list {
-                    let mut file = SHFILEINFOW::default();
-                    SHGetFileInfoW(
-                        wide(&it.path).as_ptr(),
-                        0,
-                        &mut file,
-                        size_of::<SHFILEINFOW>() as _,
-                        SHGFI_ICON | SHGFI_LARGEICON,
-                    );
-                    it.icon = file.hIcon as usize;
+                    if let Some(hicon) = load_icon(&it.path) {
+                        it.icon = IconBitmap::capture(hicon, 48);
+                        DestroyIcon(hicon);
+                    }
                 }
                 if tx.send(list).is_err() {
                     break;
@@ -126,6 +262,13 @@ impl Scanner {
         });
         Self { refresh, results }
     }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HoverTarget {
+    Icon(usize),
+    Search,
+    Collapse,
+    Resize,
 }
 #[derive(Default)]
 pub struct Boxes {
@@ -138,6 +281,8 @@ pub struct Boxes {
     drag: Option<Drag>,
     pub icons: Icons,
     pub dirs: [Option<std::time::SystemTime>; 2],
+    surfaces: Vec<Option<Surface>>,
+    pub hover: Option<(usize, HoverTarget)>,
 }
 struct Drag {
     idx: usize,
@@ -152,6 +297,56 @@ impl Boxes {
     }
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+}
+const TITLE_H: i32 = 38;
+struct BoxTheme {
+    light: bool,
+    bg: u32,
+    bar: u32,
+    fg: u32,
+    border_rgb: u32,
+    border_a: u8,
+    hover_rgb: u32,
+}
+fn box_theme(name: &str) -> BoxTheme {
+    match name {
+        "frost" => BoxTheme {
+            light: true,
+            bg: 0xF3F7FF,
+            bar: 0xE2EAF7,
+            fg: 0x152538,
+            border_rgb: 0x152538,
+            border_a: 46,
+            hover_rgb: 0x152538,
+        },
+        "obsidian" => BoxTheme {
+            light: false,
+            bg: 0x090C11,
+            bar: 0x151922,
+            fg: 0xFFFFFF,
+            border_rgb: 0xFFFFFF,
+            border_a: 41,
+            hover_rgb: 0xFFFFFF,
+        },
+        "clear" => BoxTheme {
+            light: false,
+            bg: 0x324A58,
+            bar: 0x3E5966,
+            fg: 0xFFFFFF,
+            border_rgb: 0xFFFFFF,
+            border_a: 41,
+            hover_rgb: 0xFFFFFF,
+        },
+        _ => BoxTheme {
+            light: false,
+            bg: 0x141B26,
+            bar: 0x22314A,
+            fg: 0xF1F6FF,
+            border_rgb: 0xFFFFFF,
+            border_a: 41,
+            hover_rgb: 0xFFFFFF,
+        },
     }
 }
 fn geometry(b: &Group) -> Area {
@@ -180,6 +375,7 @@ impl App {
             let b = &mut self.boxes;
             while b.handles.len() > n {
                 DestroyWindow(b.handles.pop().unwrap());
+                b.surfaces.pop();
             }
             while b.handles.len() < n {
                 let h = window(
@@ -194,7 +390,11 @@ impl App {
                 }
                 DragAcceptFiles(h, 1);
                 b.handles.push(h);
+                b.surfaces.push(None);
             }
+            b.surfaces.truncate(n);
+            b.surfaces.resize_with(n, || None);
+            b.hover = None;
             b.scroll.resize(n, 0);
             b.filter.resize(n, String::new());
             for (i, g) in self.cfg.boxes.iter_mut().enumerate() {
@@ -206,7 +406,6 @@ impl App {
                     g.x = (x + 24 + (i % 7) as i32 * 36) as f64;
                     g.y = (y + 24 + (i % 7) as i32 * 36) as f64;
                 }
-                SetLayeredWindowAttributes(h, 0, (self.cfg.box_opacity * 255.) as u8, LWA_ALPHA);
                 SetWindowPos(
                     h,
                     HWND_BOTTOM,
@@ -221,10 +420,6 @@ impl App {
                             SWP_SHOWWINDOW
                         },
                 );
-                let region = CreateRoundRectRgn(0, 0, cw + 1, ch + 1, 18, 18);
-                if SetWindowRgn(h, region, 1) == 0 {
-                    DeleteObject(region);
-                }
             }
             layer(&b.handles);
             self.regroup();
@@ -261,107 +456,261 @@ impl App {
                     it.name.to_lowercase(),
                 )
             });
-            repaint(b.handles[i]);
         }
-        for i in 0..b.groups.len() {
+        b.hover = None;
+        for i in 0..self.cfg.boxes.len() {
             self.box_scroll(i, 0);
         }
     }
     pub fn grid(&self, i: usize) -> (i32, i32, i32) {
         let g = &self.cfg.boxes[i];
-        let usable = g.width as i32 - 16;
-        let cols = (usable / (self.cfg.icon_size + 48)).max(1);
+        let usable = (g.width as i32 - 16).max(1);
+        let cols = (usable / (self.cfg.icon_size + 48).max(1)).max(1);
         (
             cols,
-            usable / cols,
-            self.cfg.icon_size + self.cfg.font_size + 23,
+            (usable / cols).max(1),
+            self.cfg.icon_size + (self.cfg.font_size + 4) * 2 + 20,
         )
     }
-    pub fn box_scroll(&mut self, i: usize, dy: i32) {
+    pub fn max_scroll(&self, i: usize) -> i32 {
+        if i >= self.boxes.groups.len()
+            || i >= self.cfg.boxes.len()
+            || self.cfg.boxes[i].is_collapsed
+        {
+            return 0;
+        }
         let (cols, _, height) = self.grid(i);
         let len = self.boxes.groups[i].len() as i32;
-        let end = ((len + cols - 1) / cols * height + 44 - self.cfg.boxes[i].height as i32).max(0);
+        let rows = (len + cols - 1) / cols;
+        (rows * height + 44 - self.cfg.boxes[i].height as i32).max(0)
+    }
+    pub fn box_scroll(&mut self, i: usize, dy: i32) {
+        if i >= self.boxes.scroll.len() || i >= self.cfg.boxes.len() {
+            return;
+        }
+        let end = self.max_scroll(i);
         self.boxes.scroll[i] = (self.boxes.scroll[i] + dy).clamp(0, end);
-        repaint(self.boxes.handles[i]);
+        self.update_box_surface(i);
     }
     pub fn item_at(&self, i: usize, p: POINT) -> Option<usize> {
         let (cols, w, h) = self.grid(i);
         if p.y < 40 || p.x < 8 || p.x >= 8 + cols * w {
             return None;
         }
-        self.boxes.groups[i]
-            .get((((p.y - 40 + self.boxes.scroll[i]) / h) * cols + (p.x - 8) / w) as usize)
+        let scroll = self.boxes.scroll.get(i).copied().unwrap_or(0);
+        self.boxes
+            .groups
+            .get(i)?
+            .get((((p.y - 40 + scroll) / h) * cols + (p.x - 8) / w) as usize)
             .copied()
     }
-    pub fn draw_box(&self, c: &Canvas, i: usize) {
-        unsafe {
-            let g = &self.cfg.boxes[i];
-            let (bg, bar, fg) = match self.cfg.theme_preset.as_str() {
-                "frost" => (0xf3f7ff, 0xe2eaf7, 0x152538),
-                "obsidian" => (0x090c11, 0x151922, 0xffffff),
-                "clear" => (0x324a58, 0x3e5966, 0xffffff),
-                _ => (0x182230, 0x243247, 0xf1f6ff),
-            };
-            let accent =
-                u32::from_str_radix(g.accent_color.trim_start_matches('#'), 16).unwrap_or(0x67c8ff);
-            c.fill([0, 0, c.width, c.height], bg);
-            let (cols, w, h) = self.grid(i);
-            let size = self.cfg.icon_size;
-            for (j, &id) in self.boxes.groups[i].iter().enumerate() {
-                let item = &self.boxes.items[id];
-                let j = j as i32;
-                let x = 8 + j % cols * w;
-                let y = 40 + j / cols * h - self.boxes.scroll[i];
-                if y + h <= 38 || y >= c.height {
-                    continue;
-                }
-                if item.icon != 0 {
-                    DrawIconEx(
-                        c.dc,
-                        x + (w - size) / 2,
-                        y + 5,
-                        item.icon as HICON,
-                        size,
-                        size,
-                        0,
-                        null_mut(),
-                        DI_NORMAL,
-                    );
-                }
-                c.text(
-                    &item.name,
-                    [x + 1, y + size + 6, w - 2, h - size - 6],
-                    self.cfg.font_size + 3,
-                    fg,
-                    true,
+    fn hover_target(&self, i: usize, p: POINT) -> Option<HoverTarget> {
+        if i >= self.cfg.boxes.len() || i >= self.boxes.handles.len() {
+            return None;
+        }
+        let g = &self.cfg.boxes[i];
+        let [_, _, w, hg] = geometry(g);
+        if p.x < 0 || p.y < 0 || p.x >= w || p.y >= hg {
+            return None;
+        }
+        if p.y < TITLE_H {
+            if p.x >= w - 36 {
+                Some(HoverTarget::Collapse)
+            } else if p.x >= w - 70 {
+                Some(HoverTarget::Search)
+            } else {
+                None
+            }
+        } else if !g.is_collapsed {
+            if !self.cfg.lock_boxes && p.x >= w - 16 && p.y >= hg - 16 {
+                Some(HoverTarget::Resize)
+            } else {
+                self.item_at(i, p).map(HoverTarget::Icon)
+            }
+        } else {
+            None
+        }
+    }
+    pub fn box_pointer_move(&mut self, i: usize, p: POINT) {
+        let next = self.hover_target(i, p).map(|t| (i, t));
+        if self.boxes.hover != next {
+            self.boxes.hover = next;
+            self.update_box_surface(i);
+        }
+    }
+    pub fn clear_box_hover(&mut self, i: usize) {
+        if self.boxes.hover.is_some_and(|(gi, _)| gi == i) {
+            self.boxes.hover = None;
+            self.update_box_surface(i);
+        }
+    }
+    pub fn update_box_surface(&mut self, i: usize) {
+        if i >= self.boxes.handles.len()
+            || i >= self.cfg.boxes.len()
+            || i >= self.boxes.groups.len()
+        {
+            return;
+        }
+        if self.boxes.surfaces.len() <= i {
+            self.boxes.surfaces.resize_with(i + 1, || None);
+        }
+        let h = self.boxes.handles[i];
+        if self.boxes.hidden {
+            self.boxes.surfaces[i] = None;
+            return;
+        }
+        let [_, _, w, hg] = client(h);
+        if w <= 0 || hg <= 0 {
+            return;
+        }
+        let existing = self.boxes.surfaces[i].take();
+        let mut surf = match existing {
+            Some(s) if s.width == w && s.height == hg => s,
+            _ => Surface::new(w, hg),
+        };
+        self.draw_box(&mut surf, i);
+        surf.present(h);
+        self.boxes.surfaces[i] = Some(surf);
+    }
+    pub fn draw_box(&self, s: &mut Surface, i: usize) {
+        let g = &self.cfg.boxes[i];
+        let w = s.width;
+        let h = s.height;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let th = box_theme(&self.cfg.theme_preset);
+        let opacity = self.cfg.box_opacity.clamp(0.1, 1.0);
+        let body_a = (opacity * 255.0).round() as u8;
+        let bar_a = ((opacity + 0.16).min(0.92) * 255.0).round() as u8;
+        let accent = u32::from_str_radix(g.accent_color.trim().trim_start_matches('#'), 16)
+            .ok()
+            .filter(|v| *v <= 0xFFFFFF)
+            .unwrap_or(0x67C8FF);
+        s.clear();
+        s.fill_round_rect_shaded([0, 0, w, h], 12.0, |_, y| {
+            if y < TITLE_H {
+                (th.bar, bar_a)
+            } else {
+                (th.bg, body_a)
+            }
+        });
+        s.stroke_round_rect([0, 0, w, h], 12.0, 1.0, th.border_rgb, th.border_a);
+        s.fill_round_rect(
+            [10, TITLE_H - 1, w - 20, 1],
+            0.0,
+            th.border_rgb,
+            th.border_a / 2,
+        );
+        let hover = self.boxes.hover;
+        let hover_icon_a = if th.light { 26 } else { 36 };
+        let hover_btn_a = if th.light { 30 } else { 41 };
+        let (cols, cw, ch) = self.grid(i);
+        let size = self.cfg.icon_size;
+        let scroll = self.boxes.scroll.get(i).copied().unwrap_or(0);
+        for (j, &id) in self.boxes.groups[i].iter().enumerate() {
+            let j = j as i32;
+            let x = 8 + (j % cols) * cw;
+            let y = 40 + (j / cols) * ch - scroll;
+            if y < TITLE_H || y >= h {
+                continue;
+            }
+            if matches!(hover, Some((gi, HoverTarget::Icon(hid))) if gi == i && hid == id) {
+                s.fill_round_rect(
+                    [x + 3, y + 2, cw - 6, ch - 4],
+                    10.0,
+                    th.hover_rgb,
+                    hover_icon_a,
                 );
             }
-            c.fill([0, 0, c.width, 37], bar);
-            c.fill([12, 10, 4, 17], accent);
-            let filter = &self.boxes.filter[i];
-            let label = if filter.is_empty() {
-                g.title.clone()
+            let item = &self.boxes.items[id];
+            let ix = x + (cw - size) / 2;
+            let iy = y + 5;
+            if let Some(icon) = &item.icon {
+                s.draw_argb(icon.size, icon.size, &icon.pixels, [ix, iy, size, size]);
             } else {
-                format!("{}  /  {filter}", g.title)
-            };
-            c.text(
-                &format!("{label}   {}", self.boxes.groups[i].len()),
-                [24, 0, c.width - 98, 37],
-                16,
-                fg,
-                false,
-            );
-            c.text("⌕", [c.width - 70, 0, 34, 37], 21, fg, true);
-            c.text(
-                if g.is_collapsed { "＋" } else { "－" },
-                [c.width - 36, 0, 36, 37],
-                18,
-                fg,
-                true,
-            );
-            if !self.cfg.lock_boxes && !g.is_collapsed {
-                c.fill([c.width - 16, c.height - 6, 10, 2], accent);
+                s.fill_round_rect([ix + 5, iy + 5, size - 10, size - 10], 8.0, th.fg, 24);
             }
+            let label_h = (self.cfg.font_size + 4) * 2;
+            s.text_ex(
+                &item.name,
+                [x + 4, y + size + 7, cw - 8, label_h],
+                (self.cfg.font_size + 1).max(10),
+                th.fg,
+                true,
+                true,
+                !th.light,
+            );
+        }
+        let max_scroll = self.max_scroll(i);
+        if !g.is_collapsed && max_scroll > 0 {
+            let track_y = TITLE_H + 4;
+            let track_h = (h - track_y - 6).max(16);
+            let total = track_h + max_scroll;
+            let thumb_h = ((track_h as f64 * track_h as f64 / total as f64).round() as i32)
+                .clamp(20, track_h);
+            let thumb_y = track_y
+                + (((scroll as f64 / max_scroll as f64) * (track_h - thumb_h) as f64).round()
+                    as i32);
+            s.fill_round_rect(
+                [w - 6, track_y, 4, track_h],
+                2.0,
+                th.hover_rgb,
+                if th.light { 24 } else { 26 },
+            );
+            s.fill_round_rect(
+                [w - 6, thumb_y, 4, thumb_h],
+                2.0,
+                th.hover_rgb,
+                if th.light { 105 } else { 130 },
+            );
+        }
+        s.fill_round_rect([12, 10, 4, 17], 2.0, accent, 255);
+        let filter = &self.boxes.filter[i];
+        let label = if filter.is_empty() {
+            g.title.clone()
+        } else {
+            format!("{}  /  {filter}", g.title)
+        };
+        s.text_ex(
+            &format!("{label}   {}", self.boxes.groups[i].len()),
+            [24, 0, (w - 98).max(20), TITLE_H],
+            16,
+            th.fg,
+            false,
+            false,
+            !th.light,
+        );
+        if matches!(hover, Some((gi, HoverTarget::Search)) if gi == i) {
+            s.fill_round_rect([w - 70, 5, 34, 28], 8.0, th.hover_rgb, hover_btn_a);
+        }
+        s.text_ex(
+            "⌕",
+            [w - 70, 0, 34, TITLE_H],
+            20,
+            th.fg,
+            true,
+            false,
+            !th.light,
+        );
+        if matches!(hover, Some((gi, HoverTarget::Collapse)) if gi == i) {
+            s.fill_round_rect([w - 36, 4, 32, 30], 8.0, th.hover_rgb, hover_btn_a);
+        }
+        s.text_ex(
+            if g.is_collapsed { "＋" } else { "－" },
+            [w - 36, 0, 32, TITLE_H],
+            18,
+            th.fg,
+            true,
+            false,
+            !th.light,
+        );
+        if !self.cfg.lock_boxes && !g.is_collapsed {
+            if matches!(hover, Some((gi, HoverTarget::Resize)) if gi == i) {
+                s.fill_round_rect([w - 20, h - 20, 16, 16], 5.0, th.hover_rgb, hover_btn_a);
+            }
+            s.fill_round_rect([w - 16, h - 6, 10, 2], 1.0, accent, 210);
+            s.fill_round_rect([w - 6, h - 16, 2, 10], 1.0, accent, 170);
         }
     }
     pub fn box_event(&mut self, i: usize, msg: u32, p: POINT) {
@@ -403,27 +752,37 @@ impl App {
                     }
                 }
                 WM_MOUSEMOVE => {
-                    if let Some(d) = &self.boxes.drag
-                        && d.idx == i
-                        && d.item.is_none()
-                    {
+                    let drag = self
+                        .boxes
+                        .drag
+                        .as_ref()
+                        .filter(|d| d.idx == i && d.item.is_none())
+                        .map(|d| (d.orig, d.resize));
+                    if let Some((orig, resize)) = drag {
                         let pos = mouse(null_mut());
-                        let (dx, dy) = (pos.x - d.start.x, pos.y - d.start.y);
-                        let [x, y, w, hg] = d.orig;
+                        let start = self
+                            .boxes
+                            .drag
+                            .as_ref()
+                            .map(|d| d.start)
+                            .unwrap_or_default();
+                        let (mx, my) = (pos.x - start.x, pos.y - start.y);
+                        let [x, y, w, hg] = orig;
                         let g = &mut self.cfg.boxes[i];
-                        if d.resize {
-                            g.width = (w + dx).clamp(162, 8192) as f64;
-                            g.height = (hg + dy).clamp(110, 8192) as f64;
+                        if resize {
+                            g.width = (w + mx).clamp(162, 8192) as f64;
+                            g.height = (hg + my).clamp(110, 8192) as f64;
                         } else {
-                            g.x = (x + dx) as f64;
-                            g.y = (y + dy) as f64;
+                            g.x = (x + mx) as f64;
+                            g.y = (y + my) as f64;
                         }
-                        let [x, y, w, hg] = geometry(g);
-                        SetWindowPos(h, null_mut(), x, y, w, hg, SWP_NOZORDER | SWP_NOACTIVATE);
-                        if d.resize {
-                            SetWindowRgn(h, null_mut(), 1);
-                            repaint(h);
+                        let [nx, ny, nw, nh] = geometry(g);
+                        SetWindowPos(h, null_mut(), nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+                        if resize {
+                            self.update_box_surface(i);
                         }
+                    } else if self.boxes.drag.is_none() {
+                        self.box_pointer_move(i, p);
                     }
                 }
                 WM_LBUTTONUP => {

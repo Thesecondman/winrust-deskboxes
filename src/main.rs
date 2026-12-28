@@ -10,7 +10,7 @@ mod overview;
 mod smoke;
 mod win;
 use boxes::{Boxes, Scanner};
-use desktops::Desktops;
+use desktops::{Desktops, Task};
 use menu::{Edit, Editor, Menu};
 use model::{Config, Group};
 use overview::Overview;
@@ -34,6 +34,7 @@ const COMMAND: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const SCANNED: u32 = WM_APP + 3;
 const DISMISS: u32 = WM_APP + 4;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const READY: windows_sys::core::PCWSTR = w!("DeskBoxes.Rust.Ready");
 fn roaming() -> PathBuf {
     env::var_os("APPDATA").expect("APPDATA required").into()
@@ -168,16 +169,21 @@ impl App {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
+            if let Some(i) = idx {
+                EndPaint(h, &ps);
+                self.update_box_surface(i);
+                return;
+            }
+            if h == self.hud {
+                EndPaint(h, &ps);
+                self.draw_hud();
+                return;
+            }
             let [_, _, w, hg] = client(h);
             if w > 0 && hg > 0 {
                 let c = Canvas::new(dc, w, hg);
-                if let Some(i) = idx {
-                    self.draw_box(&c, i);
-                } else if h == self.view {
+                if h == self.view {
                     self.draw_view(&c);
-                } else if h == self.hud {
-                    c.fill([0, 0, w, hg], 0x192d42);
-                    c.text(&self.pill(), [10, 0, w - 20, hg], 18, 0xe0f4ff, true);
                 } else {
                     c.fill([0, 0, w, hg], 0xeaeff6);
                 }
@@ -185,6 +191,27 @@ impl App {
             }
             EndPaint(h, &ps);
         }
+    }
+    fn draw_hud(&self) {
+        let [_, _, w, hg] = client(self.hud);
+        if w <= 0 || hg <= 0 {
+            return;
+        }
+        let mut s = Surface::new(w, hg);
+        s.clear();
+        s.fill_round_rect([0, 0, w, hg], 22.0, 0x111A29, 230);
+        s.stroke_round_rect([0, 0, w, hg], 22.0, 1.0, 0xFFFFFF, 54);
+        s.fill_round_rect([14, 10, 3, hg - 20], 1.5, 0x67C8FF, 235);
+        s.text_ex(
+            &self.pill(),
+            [20, 0, w - 34, hg],
+            17,
+            0xF2F8FF,
+            true,
+            false,
+            true,
+        );
+        s.present(self.hud);
     }
     // Consume queued input here. The window procedure can be reentered by Win32 and never borrows App.
     fn run(&mut self, cmd: usize) {
@@ -325,6 +352,15 @@ impl App {
                             }
                             continue;
                         }
+                        WM_MOUSEMOVE => {
+                            track_leave(h);
+                            self.view_event(msg, mouse(h), 0);
+                            continue;
+                        }
+                        WM_MOUSELEAVE => {
+                            self.view_event(msg, POINT::default(), 0);
+                            continue;
+                        }
                         WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK
                         | WM_RBUTTONUP | WM_MBUTTONUP => {
                             self.view_event(msg, mouse(h), delta);
@@ -341,10 +377,20 @@ impl App {
                         }
                         WM_MOUSEWHEEL => {
                             self.box_scroll(i, delta * 68);
+                            let p = mouse(h);
+                            self.box_pointer_move(i, p);
                             continue;
                         }
-                        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONUP
-                        | WM_MOUSEMOVE => {
+                        WM_MOUSEMOVE => {
+                            track_leave(h);
+                            self.box_event(i, msg, mouse(h));
+                            continue;
+                        }
+                        WM_MOUSELEAVE => {
+                            self.clear_box_hover(i);
+                            continue;
+                        }
+                        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONUP => {
                             self.box_event(i, msg, mouse(h));
                             continue;
                         }
@@ -454,17 +500,18 @@ fn start() -> io::Result<()> {
         let h = window("DeskBoxes:IPC_Host", WS_EX_TOOLWINDOW, WS_POPUP);
         let view = window(
             "DeskBoxes · 窗口总览",
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             WS_POPUP,
         );
         let hud = window(
             "DeskBoxes · 当前桌面",
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             WS_POPUP,
         );
         if h.is_null() || view.is_null() || hud.is_null() {
             return Err(io::Error::last_os_error());
         }
+        SetLayeredWindowAttributes(view, 0, 240, LWA_ALPHA);
         let mut desks = Desktops::default();
         desks.ledger = path.with_file_name("hidden-rust.json");
         desks.recover()?;

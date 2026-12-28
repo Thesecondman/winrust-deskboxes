@@ -22,6 +22,23 @@ fn shortcut(key: u16, ctrl: bool, shift: bool) -> Option<usize> {
         _ => return None,
     })
 }
+fn dummy_key() {
+    unsafe {
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: 0xFF,
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        SendInput(1, &input, size_of::<INPUT>() as i32);
+    }
+}
 unsafe extern "system" fn hook(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && ENABLED.load(Relaxed) {
@@ -41,6 +58,7 @@ unsafe extern "system" fn hook(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT 
                     && let Some(cmd) = shortcut(key, down(VK_CONTROL), down(VK_SHIFT))
                 {
                     if EAT.replace(key) != key {
+                        dummy_key();
                         PostMessageW(TARGET.load(Relaxed) as HWND, COMMAND, cmd, 0);
                     }
                     return 1;
