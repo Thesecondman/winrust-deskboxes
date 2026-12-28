@@ -3,8 +3,8 @@
 name = "DeskBoxes"
 description = "Native Rust desktop icon groups and virtual desktop workspaces for WinRust, with window overview and a top-bar indicator."
 category = "Mods"
-version = "1.0.1"
-download = "https://github.com/Thesecondman/winrust-deskboxes/releases/download/v1.0.1/DeskBoxes-v1.0.1-windows-x64.zip"
-sha256 = "acd251276bf2355747732c178600e97f6e78f4518b16bec72aab0302daaa8e6d"
+version = "1.0.2"
+download = "https://github.com/Thesecondman/winrust-deskboxes/releases/download/v1.0.2/DeskBoxes-v1.0.2-windows-x64.zip"
+sha256 = "e7f2e6e2a9475bd60376afc3d76bb5c63f336662cf358b927eb522ab40ecb5c1"
 icon = "assets/icon.png"
 permissions = ["Read and update DeskBoxes per-user configuration under %APPDATA%\\DeskBoxes", "Install or remove DeskBoxes files under %LOCALAPPDATA%\\WinRust and %APPDATA%\\WinRust", "Manage windows and Windows virtual desktops", "Show or hide the WinRust desktop icon list; never terminate Explorer", "Register tray icon, global hotkeys, and the optional WinRust top-bar widget setting"]
